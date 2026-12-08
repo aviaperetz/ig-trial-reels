@@ -1,0 +1,35 @@
+name: Hourly trial reel
+
+on:
+  schedule:
+    - cron: "0 * * * *"   # every round hour
+  workflow_dispatch:
+
+concurrency:
+  group: trial
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Publish next trial reel
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+        run: node auto-trial.mjs --yes
+      - name: Save progress
+        if: always()
+        run: |
+          git config user.name "trial-bot"
+          git config user.email "trial-bot@users.noreply.github.com"
+          git add posted.json
+          git diff --cached --quiet || (git commit -m "posted trial" && git push)
