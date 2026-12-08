@@ -1,4 +1,4 @@
-﻿// Re-post the user's best-performing reels as Instagram TRIAL reels, one per run.
+// Re-post the user's best-performing reels as Instagram TRIAL reels, one per run.
 // Ranks own reels by views (then shares), skips ones already re-posted (posted.json),
 // walks down from most viral to less successful.
 // Usage:
@@ -9,8 +9,10 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
 
-const V = "v23.0";
+const V = "v27.0";
 const here = dirname(fileURLToPath(import.meta.url));
 const envPath = join(here, ".env");
 if (existsSync(envPath)) {
@@ -52,7 +54,8 @@ for (;;) {
 // 2. rank by engagement (token has no insights permission): likes + 3x comments
 for (const r of reels) r.score = (r.like_count || 0) + 3 * (r.comments_count || 0);
 reels.sort((a, b) => b.score - a.score);
-const queue = reels.filter(r => !done.has(r.id));
+const skip = new Set(state.skip || []);
+const queue = reels.filter(r => !done.has(r.id) && !skip.has(r.permalink));
 
 const short = s => (s || "").replace(/\s+/g, " ").slice(0, 50);
 if (mode === "--list") {
@@ -66,28 +69,48 @@ if (!next) { console.log("Nothing left to post."); process.exit(0); }
 console.log(`Next: score=${next.score} likes=${next.like_count} ${next.permalink}\nCaption: ${short(next.caption)}...`);
 if (mode !== "--yes") { console.log("\nNot published. Use --yes."); process.exit(0); }
 
-// 3. download original, upload as trial
-const vid = Buffer.from(await (await fetch(next.media_url)).arrayBuffer());
-const c = await graph(`${IG_USER_ID}/media`, {
-  media_type: "REELS", upload_type: "resumable", caption: next.caption || "",
-  trial_params: JSON.stringify({ graduation_strategy: "MANUAL" }),
-}, "POST");
-const up = await fetch(`https://rupload.facebook.com/ig-api-upload/${V}/${c.id}`, {
-  method: "POST",
-  headers: { Authorization: `OAuth ${IG_TOKEN}`, offset: "0", file_size: String(vid.length) },
-  body: vid,
-});
-const upJson = await up.json();
-if (!upJson.success) throw new Error("Upload failed: " + JSON.stringify(upJson));
-for (let i = 0; i < 60; i++) {
-  const s = await graph(c.id, { fields: "status_code,status" });
-  if (s.status_code === "FINISHED") break;
-  if (s.status_code === "ERROR") throw new Error("Processing error: " + s.status);
-  await new Promise(r => setTimeout(r, 10000));
+// 3. download original, fix audio (AAC-LC 48k) + faststart, host temporarily on a
+// GitHub release, create trial container from that public URL, publish, delete asset.
+// (resumable upload ignores trial_params; IG can't fetch its own CDN url)
+const REPO = process.env.HOST_REPO || "aviaperetz/ig-trial-reels";
+const name = `r${next.id}.mp4`;
+const tmpIn = join(tmpdir(), "in.mp4"), tmpOut = join(tmpdir(), name);
+writeFileSync(tmpIn, Buffer.from(await (await fetch(next.media_url)).arrayBuffer()));
+const sh = (cmd, a) => execFileSync(cmd, a, { stdio: ["ignore", "pipe", "inherit"] });
+sh("ffmpeg", ["-y", "-v", "error", "-i", tmpIn, "-c:v", "copy", "-c:a", "aac", "-profile:a", "aac_low",
+  "-b:a", "128k", "-ar", "48000", "-movflags", "+faststart", tmpOut]);
+try { sh("gh", ["release", "view", "tmp", "-R", REPO]); }
+catch { sh("gh", ["release", "create", "tmp", "-R", REPO, "--target", "main", "-t", "tmp", "-n", "temp video hosting"]); }
+sh("gh", ["release", "upload", "tmp", tmpOut, "-R", REPO, "--clobber"]);
+const videoUrl = `https://github.com/${REPO}/releases/download/tmp/${name}`;
+let p;
+try {
+  const cr = await fetch(`https://graph.facebook.com/${V}/${IG_USER_ID}/media`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${IG_TOKEN}` },
+    body: JSON.stringify({
+      media_type: "REELS", video_url: videoUrl, caption: next.caption || "",
+      trial_params: { graduation_strategy: "MANUAL" },
+    }),
+  });
+  const c = await cr.json();
+  if (c.error) throw new Error(JSON.stringify(c.error));
+  let ok = false;
+  for (let i = 0; i < 60; i++) {
+    const s = await graph(c.id, { fields: "status_code,status" });
+    if (s.status_code === "FINISHED") { ok = true; break; }
+    if (s.status_code === "ERROR") throw new Error("Processing error: " + s.status);
+    await new Promise(r => setTimeout(r, 10000));
+  }
+  if (!ok) throw new Error("Processing timed out");
+  p = await graph(`${IG_USER_ID}/media_publish`, { creation_id: c.id }, "POST");
+} finally {
+  try { sh("gh", ["release", "delete-asset", "tmp", name, "-R", REPO, "-y"]); } catch {}
 }
-const p = await graph(`${IG_USER_ID}/media_publish`, { creation_id: c.id }, "POST");
 const info = await graph(p.id, { fields: "permalink" });
 state.posted.push({ source_id: next.id, new_id: p.id, at: new Date().toISOString(), permalink: info.permalink });
 writeFileSync(statePath, JSON.stringify(state, null, 2));
 console.log("Published trial:", info.permalink);
+
+
 

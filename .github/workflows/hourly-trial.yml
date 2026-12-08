@@ -25,6 +25,8 @@ jobs:
         env:
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          GH_TOKEN: ${{ github.token }}
+          HOST_REPO: ${{ github.repository }}
         run: node auto-trial.mjs --yes
       - name: Save progress
         if: always()
