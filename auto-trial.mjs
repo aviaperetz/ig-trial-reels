@@ -69,6 +69,14 @@ if (!next) { console.log("Nothing left to post."); process.exit(0); }
 console.log(`Next: score=${next.score} likes=${next.like_count} ${next.permalink}\nCaption: ${short(next.caption)}...`);
 if (mode !== "--yes") { console.log("\nNot published. Use --yes."); process.exit(0); }
 
+// Two triggers (external cron + GitHub cron backup) may fire in the same hour:
+// skip if something was already posted in the last 50 minutes.
+const last = state.posted.map(p => Date.parse(p.at)).filter(Boolean).sort((a, b) => b - a)[0];
+if (last && Date.now() - last < 50 * 60 * 1000 && !process.argv.includes("--force")) {
+  console.log(`Skip: last trial posted ${Math.round((Date.now() - last) / 60000)} min ago.`);
+  process.exit(0);
+}
+
 // 3. download original, fix audio (AAC-LC 48k) + faststart, host temporarily on a
 // GitHub release, create trial container from that public URL, publish, delete asset.
 // (resumable upload ignores trial_params; IG can't fetch its own CDN url)
