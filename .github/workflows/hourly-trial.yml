@@ -2,7 +2,7 @@ name: Hourly trial reel
 
 on:
   schedule:
-    - cron: "0 * * * *"   # every round hour
+    - cron: "*/20 * * * *"   # backup trigger; script posts only every ~1h40m
   workflow_dispatch:
 
 concurrency:
