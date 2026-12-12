@@ -77,6 +77,11 @@ if (last && Date.now() - last < GAP * 60 * 1000 && !process.argv.includes("--for
   console.log(`Skip: last trial posted ${Math.round((Date.now() - last) / 60000)} min ago.`);
   process.exit(0);
 }
+// Instagram trial-reel cap (subcode 2207078): wait before trying again.
+if (state.blocked_until && Date.now() < Date.parse(state.blocked_until) && !process.argv.includes("--force")) {
+  console.log(`Skip: Instagram trial-reel limit, retry after ${state.blocked_until}.`);
+  process.exit(0);
+}
 
 // 3. download original, fix audio (AAC-LC 48k) + faststart, host temporarily on a
 // GitHub release, create trial container from that public URL, publish, delete asset.
@@ -113,9 +118,18 @@ try {
   }
   if (!ok) throw new Error("Processing timed out");
   p = await graph(`${IG_USER_ID}/media_publish`, { creation_id: c.id }, "POST");
+} catch (e) {
+  if (String(e.message).includes("2207078")) {
+    state.blocked_until = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+    writeFileSync(statePath, JSON.stringify(state, null, 2));
+    console.log(`Instagram trial-reel limit reached; pausing until ${state.blocked_until}.`);
+    process.exitCode = 0;
+  } else throw e;
 } finally {
   try { sh("gh", ["release", "delete-asset", "tmp", name, "-R", REPO, "-y"]); } catch {}
 }
+if (!p) process.exit(0);
+delete state.blocked_until;
 const info = await graph(p.id, { fields: "permalink" });
 state.posted.push({ source_id: next.id, new_id: p.id, at: new Date().toISOString(), permalink: info.permalink });
 writeFileSync(statePath, JSON.stringify(state, null, 2));
