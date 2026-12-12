@@ -104,7 +104,7 @@ try {
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${IG_TOKEN}` },
     body: JSON.stringify({
       media_type: "REELS", video_url: videoUrl, caption: next.caption || "",
-      trial_params: { graduation_strategy: "MANUAL" },
+      trial_params: { graduation_strategy: "SS_PERFORMANCE" },
     }),
   });
   const c = await cr.json();
