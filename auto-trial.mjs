@@ -69,9 +69,9 @@ if (!next) { console.log("Nothing left to post."); process.exit(0); }
 console.log(`Next: score=${next.score} likes=${next.like_count} ${next.permalink}\nCaption: ${short(next.caption)}...`);
 if (mode !== "--yes") { console.log("\nNot published. Use --yes."); process.exit(0); }
 
-// Post every ~1h40m: triggers fire every 20 min (cron-job.org, GitHub cron as backup);
-// skip unless the last trial is at least MIN_GAP_MIN (default 95) minutes old.
-const GAP = Number(process.env.MIN_GAP_MIN || 95);
+// Post 3 trials a day (Instagram API trial cap ~3/day): triggers fire every 10-20 min;
+// skip unless the last trial is at least MIN_GAP_MIN (default 475) minutes old.
+const GAP = Number(process.env.MIN_GAP_MIN || 475);
 const last = state.posted.map(p => Date.parse(p.at)).filter(Boolean).sort((a, b) => b - a)[0];
 if (last && Date.now() - last < GAP * 60 * 1000 && !process.argv.includes("--force")) {
   console.log(`Skip: last trial posted ${Math.round((Date.now() - last) / 60000)} min ago.`);
